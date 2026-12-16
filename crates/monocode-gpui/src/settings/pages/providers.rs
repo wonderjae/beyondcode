@@ -97,12 +97,22 @@ impl SettingsView {
             let locked = scope != "global" && globally_hidden;
             let visible = !globally_hidden
                 && !project.is_some_and(|p| p.hidden.iter().any(|id| id == kind.id()));
-            let models = self
+            let session_models = self
                 .ctx
                 .catalogs
                 .get(kind.id())
                 .cloned()
                 .unwrap_or_default();
+            let probed = self
+                .provider_catalogs
+                .get(kind.id())
+                .cloned()
+                .unwrap_or_default();
+            let models = if probed.len() > session_models.len() {
+                probed
+            } else {
+                session_models
+            };
             let selected_model = project
                 .and_then(|p| p.models.get(kind.id()))
                 .or(p.default_models.get(kind.id()))

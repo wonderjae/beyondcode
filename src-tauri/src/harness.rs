@@ -1437,12 +1437,13 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
         // Devin reads its login location from `auth status`.
         || (binary_provider == Some("devin") && matches(&&["auth", "status"][..]))
         || (binary_provider == Some("grok")
-            && args.len() == 4
-            && args[0] == "--no-auto-update"
-            && args[1] == "sessions"
-            && args[2] == "delete"
-            && args[3].len() == 36
-            && uuid::Uuid::parse_str(&args[3]).is_ok())
+            && (matches(&&["--no-auto-update", "models"][..])
+                || (args.len() == 4
+                    && args[0] == "--no-auto-update"
+                    && args[1] == "sessions"
+                    && args[2] == "delete"
+                    && args[3].len() == 36
+                    && uuid::Uuid::parse_str(&args[3]).is_ok())))
 }
 
 /// Must be a path a resolver would hand back, not an arbitrary binary
@@ -1489,11 +1490,47 @@ pub async fn harness_exec(
 fn exec_capture(command: &str, args: &[String], cwd: Option<&str>) -> Result<String, String> {
     let output = exec_output(command, args, cwd, EXEC_TIMEOUT)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    // Windows CLIs sometimes print the model catalog on stderr while stdout
+    // stays empty. Only model-list commands get that stream appended.
+    if is_model_list_args(args) && !has_model_bullets(&stdout) && has_model_bullets(&stderr) {
+        let mut combined = stdout;
+        if !combined.is_empty() && !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(&stderr);
+        return Ok(combined);
+    }
     if output.status.success() || !stdout.trim().is_empty() {
         return Ok(stdout);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
     Err(stderr.trim().to_string())
+}
+
+fn is_model_list_args(args: &[String]) -> bool {
+    matches!(
+        args.iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice(),
+        ["models"]
+            | ["models", "--json"]
+            | ["models", "--verbose"]
+            | ["--list-models"]
+            | ["--no-auto-update", "models"]
+    )
+}
+
+fn has_model_bullets(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim();
+        let rest = line.trim_start_matches(['*', '+', '-', '•']);
+        if rest.len() == line.len() {
+            return false;
+        }
+        let id = rest.split_whitespace().next().unwrap_or("");
+        !id.is_empty() && !id.eq_ignore_ascii_case("id")
+    })
 }
 
 const EXEC_TIMEOUT: Duration = Duration::from_secs(15);
@@ -4135,6 +4172,14 @@ mod exec_allowlist_tests {
         let mut extra = cleanup;
         extra.push("--all".to_string());
         assert!(!exec_args_allowed(Some("grok"), &extra));
+    }
+
+    #[test]
+    fn allows_grok_models_without_auto_update() {
+        let args = args(&["--no-auto-update", "models"]);
+        assert!(exec_args_allowed(Some("grok"), &args));
+        assert!(!exec_args_allowed(None, &args));
+        assert!(!exec_args_allowed(Some("cursor"), &args));
     }
 
     #[test]

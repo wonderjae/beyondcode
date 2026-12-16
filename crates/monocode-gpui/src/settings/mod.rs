@@ -242,6 +242,11 @@ pub(crate) struct SettingsView {
     discovery: data::Discovery,
     discovery_loading: bool,
     discovery_task: Option<Task<()>>,
+    /// Live CLI catalogs, keyed by provider id. Session catalogs stay empty
+    /// until a conversation is open, which showed Grok Build as installed
+    /// with zero models.
+    provider_catalogs: HashMap<String, Vec<(String, String)>>,
+    catalog_task: Option<Task<()>>,
     selected_project: String,
     provider_scope: String,
     mcp_filter: String,
@@ -392,6 +397,8 @@ impl SettingsView {
             discovery: data::Discovery::default(),
             discovery_loading: false,
             discovery_task: None,
+            provider_catalogs: HashMap::new(),
+            catalog_task: None,
             selected_project,
             provider_scope: "global".into(),
             mcp_filter: "all".into(),
@@ -443,6 +450,27 @@ impl SettingsView {
                 this.discovery_loading = false;
                 if this.section == Section::Mcp {
                     this.refresh_mcp_health(cx);
+                }
+                cx.notify();
+            });
+        }));
+        self.catalog_task = Some(cx.spawn(async move |this, cx| {
+            #[cfg(test)]
+            let rows: Vec<(String, String)> = Vec::new();
+            #[cfg(not(test))]
+            let rows = cx
+                .background_executor()
+                .spawn(async {
+                    monocode_core::catalog::models(monocode_core::provider::Kind::Grok)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|model| (model.id, model.name))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !rows.is_empty() {
+                    this.provider_catalogs.insert("grok".into(), rows);
                 }
                 cx.notify();
             });

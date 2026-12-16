@@ -114,6 +114,16 @@ describe("grok protocol", () => {
       }),
     ).toBe("cached_token");
     expect(grokAuthMethodId({ authMethods: [{ id: "grok.com" }] })).toBeNull();
+    expect(
+      grokAuthMethodId({
+        authMethods: [
+          { id: "xai.api_key" },
+          { id: "cursor.com" },
+          { id: "cached_token" },
+        ],
+        _meta: { defaultAuthMethodId: "cursor.com" },
+      }),
+    ).toBe("cursor.com");
   });
 
   it("parks supervised permissions and auto-allows full access", () => {
@@ -313,6 +323,47 @@ describe("grok protocol", () => {
       "grok-4.6",
       "grok-4.5",
     ]);
+    expect(models[0]?.default).toBe(true);
+  });
+
+  it("parses the Grok Build cursor.com model list", () => {
+    const models = modelsFromGrokModelsOutput(
+      [
+        "You are logged in with cursor.com.",
+        "",
+        "Default model: grok-4.7",
+        "",
+        "Available models:",
+        "  - id",
+        "  - composer-2.5",
+        "  * grok-4.7 (default)",
+        "  - claude-opus-5-5",
+        "  - gpt-6.2-sol",
+        "  - gemini-4-neon",
+        "  - kimi-k3",
+        "  - deepseek-v41-flash-1017",
+        "",
+      ].join("\n"),
+    );
+    expect(models.map((model) => model.nativeId)).toEqual([
+      "grok-4.7",
+      "composer-2.5",
+      "claude-opus-5-5",
+      "gpt-6.2-sol",
+      "gemini-4-neon",
+      "kimi-k3",
+      "deepseek-v41-flash-1017",
+    ]);
+    expect(models[0]?.default).toBe(true);
+    expect(models.some((model) => model.nativeId === "id")).toBe(false);
+  });
+
+  it("reads a JSON model list when the CLI prints no bullets", () => {
+    expect(
+      modelsFromGrokModelsOutput(
+        '{"models":["composer-2.5","grok-4.7"]}',
+      ).map((model) => model.nativeId),
+    ).toEqual(["composer-2.5", "grok-4.7"]);
   });
 
   it("ships a grok-4.6 fallback catalog", () => {

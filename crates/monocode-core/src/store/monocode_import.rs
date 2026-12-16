@@ -29,7 +29,7 @@ pub fn monocode_database() -> PathBuf {
                 .unwrap_or_default()
                 .join(".local/share")
         });
-    base.join("com.monocode.desktop/monocode.db")
+    base.join("com.wonderjae.beyond/monocode.db")
 }
 
 #[derive(Debug, Default)]

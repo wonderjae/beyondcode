@@ -45,16 +45,18 @@ export function refreshGrokCatalog(): Promise<void> {
 }
 
 export async function discoverGrokModels(workingDirectory?: string) {
-  const fromAcp = await discoverViaAcp(workingDirectory).catch((error: unknown) => {
-    console.debug("[monocode] grok ACP catalog failed", error);
-    return [];
-  });
-  if (fromAcp.length > 0) return fromAcp;
+  // Grok Build 2 prints the full account catalog from `grok models`. ACP can
+  // return a short or empty list and hide that output, so the CLI wins.
   const fromCli = await discoverViaCli(workingDirectory).catch((error: unknown) => {
     console.debug("[monocode] grok CLI catalog failed", error);
     return [];
   });
   if (fromCli.length > 0) return fromCli;
+  const fromAcp = await discoverViaAcp(workingDirectory).catch((error: unknown) => {
+    console.debug("[monocode] grok ACP catalog failed", error);
+    return [];
+  });
+  if (fromAcp.length > 0) return fromAcp;
   return fallbackGrokModels();
 }
 
@@ -129,8 +131,16 @@ async function discoverViaAcp(workingDirectory?: string) {
 async function discoverViaCli(workingDirectory?: string) {
   const { path } = await resolveGrokBinary();
   const cwd = workingDirectory ?? (await homeDir());
-  const stdout = await execChild(path, ["models"], cwd, "grok");
-  return modelsFromGrokModelsOutput(stdout);
+  for (const args of [["--no-auto-update", "models"], ["models"]] as const) {
+    try {
+      const stdout = await execChild(path, [...args], cwd, "grok");
+      const models = modelsFromGrokModelsOutput(stdout);
+      if (models.length > 0) return models;
+    } catch (error) {
+      console.debug("[monocode] grok CLI catalog", args.join(" "), error);
+    }
+  }
+  return [];
 }
 
 function withTimeout<T>(

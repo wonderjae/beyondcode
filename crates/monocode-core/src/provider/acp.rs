@@ -797,17 +797,23 @@ impl Protocol {
                             .filter_map(|m| m["id"].as_str())
                             .filter(|id| *id != "grok.com")
                             .collect();
-                        [
-                            "xai.api_key",
-                            result["_meta"]["defaultAuthMethodId"]
-                                .as_str()
-                                .unwrap_or(""),
-                            "cached_token",
-                        ]
-                        .into_iter()
-                        .find(|id| methods.contains(id))
-                        .or_else(|| methods.first().copied())
-                        .map(|id| json!({"methodId":id,"_meta":{"headless":true}}))
+                        let default_id = result["_meta"]["defaultAuthMethodId"]
+                            .as_str()
+                            .unwrap_or("");
+                        // cursor.com is the logged-in method Grok Build 2 reports.
+                        // Keep the API key ahead of every other default.
+                        let chosen = if default_id == "cursor.com"
+                            && methods.contains(&"cursor.com")
+                        {
+                            Some("cursor.com")
+                        } else {
+                            ["xai.api_key", default_id, "cached_token"]
+                                .into_iter()
+                                .find(|id| methods.contains(id))
+                                .or_else(|| methods.iter().copied().find(|id| *id == "cursor.com"))
+                                .or_else(|| methods.first().copied())
+                        };
+                        chosen.map(|id| json!({"methodId":id,"_meta":{"headless":true}}))
                     }
                     Kind::Devin => {
                         let mut params = json!({"methodId":result["authMethods"]

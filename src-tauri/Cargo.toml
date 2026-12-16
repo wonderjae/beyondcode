@@ -2,10 +2,9 @@
 name = "monocode"
 version.workspace = true
 edition.workspace = true
-description = "MonoCode — one UI for every agent harness"
+description = "Beyond — one UI for every agent harness"
 authors = ["Nick"]
-repository = "https://github.com/hardbeat920/monocode"
-homepage = "https://usemono.dev"
+repository = "https://github.com/wonderjae/beyondcode"
 license.workspace = true
 
 [lib]

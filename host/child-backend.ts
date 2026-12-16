@@ -48,12 +48,41 @@ function execArgsAllowed(provider: RemoteProvider, args: string[]): boolean {
     (provider === "opencode" && OPENCODE_EXEC_ARGS.some(matches)) ||
     (provider === "devin" && DEVIN_EXEC_ARGS.some(matches)) ||
     (provider === "grok" &&
-      args.length === 4 &&
-      args[0] === "--no-auto-update" &&
-      args[1] === "sessions" &&
-      args[2] === "delete" &&
-      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(args[3]))
+      ((args.length === 2 &&
+        args[0] === "--no-auto-update" &&
+        args[1] === "models") ||
+        (args.length === 4 &&
+          args[0] === "--no-auto-update" &&
+          args[1] === "sessions" &&
+          args[2] === "delete" &&
+          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(args[3]))))
   );
+}
+
+function isModelListArgs(args: string[]): boolean {
+  return (
+    (args.length === 1 && (args[0] === "models" || args[0] === "--list-models")) ||
+    (args.length === 2 &&
+      ((args[0] === "models" && (args[1] === "--json" || args[1] === "--verbose")) ||
+        (args[0] === "--no-auto-update" && args[1] === "models")))
+  );
+}
+
+function hasModelBullets(text: string): boolean {
+  return text.split(/\r?\n/).some((line) => {
+    const trimmed = line.trim();
+    const rest = trimmed.replace(/^[*+\-•]/, "");
+    if (rest.length === trimmed.length) return false;
+    const id = rest.trim().split(/\s+/)[0] ?? "";
+    return id.length > 0 && id.toLowerCase() !== "id";
+  });
+}
+
+function mergeModelList(args: string[], stdout: string, stderr: string): string {
+  if (!isModelListArgs(args) || hasModelBullets(stdout) || !hasModelBullets(stderr)) {
+    return stdout;
+  }
+  return stdout && !stdout.endsWith("\n") ? `${stdout}\n${stderr}` : `${stdout}${stderr}`;
 }
 
 /** The user config file Devin itself reads. */
@@ -160,13 +189,25 @@ export class HostChildBackend implements ChildBackend {
         )
           throw new Error("Unsupported headless catalog command");
         const launch = await providerLaunch(commandPath, args.args as string[]);
-        const { stdout } = await exec(launch.command, launch.args, {
-          cwd: typeof args.cwd === "string" ? args.cwd : undefined,
-          timeout: 10_000,
-          maxBuffer: 8 * 1024 * 1024,
-          windowsHide: true,
-        });
-        return stdout as T;
+        const execArgs = args.args as string[];
+        try {
+          const { stdout, stderr } = await exec(launch.command, launch.args, {
+            cwd: typeof args.cwd === "string" ? args.cwd : undefined,
+            timeout: 10_000,
+            maxBuffer: 8 * 1024 * 1024,
+            windowsHide: true,
+          });
+          return mergeModelList(execArgs, String(stdout ?? ""), String(stderr ?? "")) as T;
+        } catch (error) {
+          const failed = error as { stdout?: string; stderr?: string };
+          const merged = mergeModelList(
+            execArgs,
+            String(failed.stdout ?? ""),
+            String(failed.stderr ?? ""),
+          );
+          if (isModelListArgs(execArgs) && hasModelBullets(merged)) return merged as T;
+          throw error;
+        }
       }
       case "harness_free_port": {
         const server = createServer();

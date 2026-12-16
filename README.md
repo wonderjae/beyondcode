@@ -1,30 +1,18 @@
-<h1 align="center">Monocode</h1>
+# Beyond
 
-<p align="center">
-  <strong>A GUI for your coding agents.</strong>
-</p>
+A GUI for your coding agents. Beyond is a fork of [MonoCode](https://github.com/hardbeat920/monocode) (MIT). The original copyright stays in [LICENSE](LICENSE).
 
-<p align="center">
-  <img width="1680" height="1050" alt="MonoCode with agent sessions open side by side" src="https://github.com/user-attachments/assets/89e04066-69de-473d-9aab-88b9ca3e3b7b" />
-</p>
+Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Hermes Agent, and Devin. If they’re installed and logged in, Beyond can run them. Tabs are sessions. The composer is the input. Beyond does not sell tokens.
 
-> [!NOTE]
-> **Try the new [Monocode Native preview](https://github.com/hardbeat920/monocode/releases)**, our experimental Rust + GPUI app for macOS, Linux and Windows. Read the [preview details](#monocode-native-preview) before installing.
-
-Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Hermes Agent, and Devin. If they’re installed and logged in, MonoCode can run them. Tabs are sessions. The composer is the input. MonoCode does not sell tokens.
+Beyond uses its own app data folder (`com.wonderjae.beyond`). It does not read or write a MonoCode install.
 
 ## Install
 
 Install and sign in to at least one supported agent first. See [provider setup](docs/providers.md) for instructions.
 
-| Platform | Native | Tauri |
-| --- | --- | --- |
-| macOS, Apple Silicon | [MonocodeNative_aarch64.dmg](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_aarch64.dmg) | [MonoCode.dmg](https://dl.usemono.dev/MonoCode.dmg) |
-| macOS, Intel | [MonocodeNative_x64.dmg](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_x64.dmg) | [MonoCode_x64.dmg](https://dl.usemono.dev/MonoCode_x64.dmg) |
-| Linux, x86_64 | [.deb, .rpm, or AppImage](https://github.com/hardbeat920/monocode/releases/tag/native-v0.16.0-preview.14) | [.deb, .rpm, or AppImage](https://github.com/hardbeat920/monocode/releases/latest) |
-| Windows, x86_64 | [Installer](https://github.com/hardbeat920/monocode/releases/download/native-v0.16.0-preview.14/MonocodeNative_0.16.0-preview.14_x64-setup.exe) | [Installer](https://github.com/hardbeat920/monocode/releases/latest) |
+Windows builds are published on [GitHub Releases](https://github.com/wonderjae/beyondcode/releases). Run `Beyond_<version>_x64-setup.exe`. Each release also includes a zip of that installer, `SHA256SUMS.txt`, and `latest.json`.
 
-On macOS, open the DMG and drag MonoCode to Applications. On Windows, run the installer. See [Linux setup](docs/install.md) for dependencies and package instructions.
+On macOS and Linux, build from source. The layout matches MonoCode; only the name, icon, and update feed changed.
 
 ## Get started
 
@@ -35,9 +23,7 @@ Open a project folder, choose an agent, and send a message. Each tab is a sessio
 - Edit files and review changes in the app.
 - Start a message with `/operator` to let an agent open sessions and manage worktrees and notes.
 
-Monos are experimental agents that work across your projects. They keep a memory and can run scheduled tasks you set up with them.
-
-MonoCode is still early. If something breaks, [report a bug](https://github.com/hardbeat920/monocode/issues).
+If something breaks, [report a bug](https://github.com/wonderjae/beyondcode/issues).
 
 ## Guides
 
@@ -46,53 +32,49 @@ MonoCode is still early. If something breaks, [report a bug](https://github.com/
 - [Agent access with /operator](docs/agent-access.md)
 - [Remote sessions, experimental](docs/remote-access.md)
 
+## Updates
+
+In-app updates download from this repository’s GitHub Releases:
+
+`https://github.com/wonderjae/beyondcode/releases/latest/download/latest.json`
+
+They stay **off** until three Actions secrets exist. A build without them still installs, and Check for Updates says automatic updates are not configured and links to the releases page. Nothing in this repository is a private key.
+
+Generate a minisign key pair on your own machine. Do not commit it.
+
+```powershell
+npx tauri signer generate -w $env:USERPROFILE\.beyond\updater.key
+```
+
+The command prints the public key and writes the private key to that file. If you set a password, remember it.
+
+Add these repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+| --- | --- |
+| `TAURI_UPDATER_PUBKEY` | The public key line the generator printed. |
+| `TAURI_SIGNING_PRIVATE_KEY` | The entire contents of `%USERPROFILE%\.beyond\updater.key`. |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The password you chose. Leave this secret unset when the key has no password. |
+
+The next push to `main` embeds the public key and signs the Windows installer. Until the installed app’s version is older than the release version, the updater reports that you are current.
+
 ## Build from source
 
 You’ll need Node.js 20+ and a stable Rust toolchain. See [build setup](docs/building.md) for platform dependencies and packaging.
-
-The mobile app is a separate Expo project in [`mobile/`](mobile/README.md). Run it with `cd mobile && npm install && npm start`.
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-Small, focused contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Windows installer:
 
-## Monocode Native preview
-
-The Rust + GPUI app is an experimental preview. React/Tauri remains the
-production app.
-
-Download a packaged preview for macOS, Linux or Windows from the
-[releases page](https://github.com/hardbeat920/monocode/releases). See
-[known limitations](docs/native/parity.md) before testing.
-
-You can install it alongside MonoCode, but **the preview uses your existing
-MonoCode database and saves changes there**. Back up your data with the app
-closed before testing, and avoid editing the same conversations in both apps
-at once.
-
-To try GPUI from this checkout with Node.js 22+, Rust and Xcode on macOS:
-
-```sh
-npm run native:dev     # launch with a separate development database
-npm run native:build   # create an optimized app using installed MonoCode data
+```powershell
+npm run build:windows
 ```
 
-Type `r` then Enter in the development terminal to rebuild and restart; there is
-no hot reload. The release app saves changes to your installed MonoCode data.
-See the [native guide](docs/native/README.md) for prerequisites, build output,
-checks and preview limitations.
-
-## Contributors
-
-Thanks to everyone who contributes to MonoCode!
-
-[![MonoCode contributors](https://contrib.rocks/image?repo=hardbeat920/monocode)](https://github.com/hardbeat920/monocode/graphs/contributors)
-
-Contributor image by [contrib.rocks](https://contrib.rocks).
+The experimental Native GPUI preview is optional and is not published by the Windows release workflow.
 
 ## License
 
-[MIT](LICENSE). Provider names and logos are trademarks of their owners. See [NOTICE](NOTICE).
+[MIT](LICENSE). Copyright (c) 2026 Nick. Beyond is a fork of MonoCode. Provider names and logos are trademarks of their owners. See [NOTICE](NOTICE).
