@@ -690,7 +690,7 @@ impl SettingsView {
             .flex().items_end().justify_between().gap_4()
             .child(div().min_w_0().flex_1()
                 .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Your machines"))
-                .child(paragraph("Run agents on another computer and return to them from your laptop. The host keeps working when you close MonoCode here.").mt_1()))
+                .child(paragraph("Run agents on another computer and return to them from your laptop. The host keeps working when you close Beyond here.").mt_1()))
             .when(!self.connections.adding, |d| d.child(
                 secondary_button("add-machine", "Add machine", false, disabled).child(icon("plus", 16.)).child("Add machine")
                     .on_click(cx.listener(|this, _, window, cx| {

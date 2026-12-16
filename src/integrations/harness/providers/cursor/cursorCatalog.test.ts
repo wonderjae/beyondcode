@@ -157,6 +157,51 @@ describe("Cursor catalog discovery", () => {
     expect(mocks.killChild).toHaveBeenCalled();
   });
 
+  it("reads the Grok Build bullet list from cursor --list-models", async () => {
+    responses["cursor/list_available_models"] = {
+      error: { code: -32000, message: "Authentication required" },
+    };
+    mocks.execChild.mockResolvedValue(
+      [
+        "You are logged in with cursor.com.",
+        "",
+        "Default model: grok-4.7",
+        "",
+        "Available models:",
+        "  - id",
+        "  - composer-2.5",
+        "  * grok-4.7 (default)",
+        "  - claude-opus-5-5",
+        "  - gpt-6.2-sol",
+        "  - gemini-4-neon",
+        "  - kimi-k3",
+        "  - deepseek-v41-flash-1017",
+        "",
+      ].join("\n"),
+    );
+
+    const models = await discoverCursorModels("/workspace");
+    const ids = models.map((model) => model.nativeId);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "composer-2.5",
+        "grok-4.7",
+        "claude-opus-5-5",
+        "gpt-6.2-sol",
+        "gemini-4-neon",
+        "kimi-k3",
+        "deepseek-v41-flash-1017",
+      ]),
+    );
+    expect(ids).not.toContain("id");
+    expect(mocks.execChild).toHaveBeenCalledWith(
+      "/fake/cursor-agent",
+      ["--list-models"],
+      "/workspace",
+      "cursor",
+    );
+  });
+
   it("keeps the bundled catalog when both discovery paths require sign-in", async () => {
     responses["cursor/list_available_models"] = {
       error: { code: -32000, message: "Authentication required" },

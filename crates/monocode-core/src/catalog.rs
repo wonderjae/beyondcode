@@ -274,6 +274,28 @@ pub fn models_for(kind: Kind, account: &crate::accounts::Profile) -> Result<Vec<
         .copied()
         .unwrap_or(0);
     drop(guard);
+    if kind == Kind::Grok {
+        if let Some(models) = grok_models_from_cli() {
+            if !models.is_empty() {
+                let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if cache
+                    .generation
+                    .get(&(kind, account.clone()))
+                    .copied()
+                    .unwrap_or(0)
+                    == generation
+                {
+                    cache
+                        .entries
+                        .retain(|(k, profile, _, _)| *k != kind || profile != account);
+                    cache
+                        .entries
+                        .push((kind, account.clone(), models.clone(), Instant::now()));
+                }
+                return Ok(models);
+            }
+        }
+    }
     let value = if kind == Kind::Fx {
         cli_json(kind, &["models", "--json"])?
     } else if kind.is_acp() || kind.is_pi() {
@@ -393,6 +415,265 @@ pub fn models_for(kind: Kind, account: &crate::accounts::Profile) -> Result<Vec<
     Ok(models)
 }
 
+/// Grok Build 2 prints the account catalog as text. Prefer that over an ACP
+/// probe, which can come back empty while `grok models` lists every id.
+fn grok_models_from_cli() -> Option<Vec<Model>> {
+    let binary = provider::resolve(Kind::Grok)?;
+    for args in [&["--no-auto-update", "models"][..], &["models"][..]] {
+        let Some((stdout, stderr)) = capture_command_text(&binary, args) else {
+            continue;
+        };
+        let text = if !grok_models_from_text(&stdout).is_empty() {
+            stdout
+        } else if !grok_models_from_text(&stderr).is_empty() {
+            format!("{stdout}\n{stderr}")
+        } else {
+            continue;
+        };
+        let models = grok_models_from_text(&text);
+        if !models.is_empty() {
+            return Some(models);
+        }
+    }
+    None
+}
+
+fn capture_command_text(binary: &std::path::Path, args: &[&str]) -> Option<(String, String)> {
+    let mut command = Command::new(binary);
+    crate::scm::shell::apply_gui_env(&mut command);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    process::isolate(&mut command);
+    let mut child = command.spawn().ok()?;
+    let _registration = process::register(child.id());
+    let stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _ = stdout
+            .take((CATALOG_BYTES + 1) as u64)
+            .read_to_end(&mut out);
+        let _ = stderr
+            .take((CATALOG_BYTES + 1) as u64)
+            .read_to_end(&mut err);
+        let _ = tx.send((out, err));
+    });
+    let (out, err) = match rx.recv_timeout(Duration::from_secs(15)) {
+        Ok(pair) => pair,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    let _ = child.wait();
+    Some((
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    ))
+}
+
+fn grok_models_from_text(stdout: &str) -> Vec<Model> {
+    let bullets = grok_models_from_bullets(stdout);
+    if !bullets.is_empty() {
+        return bullets;
+    }
+    grok_models_from_json(stdout)
+}
+
+fn grok_models_from_bullets(stdout: &str) -> Vec<Model> {
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut declared_default = None;
+    let mut starred = None;
+    for raw in stdout.lines() {
+        let line = strip_ansi(raw)
+            .trim()
+            .trim_start_matches('\u{feff}')
+            .trim()
+            .to_owned();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line
+            .split_once(':')
+            .filter(|(label, _)| label.trim().eq_ignore_ascii_case("default model"))
+        {
+            if let Some(id) = rest.1.split_whitespace().next() {
+                let id = clean_model_id(id);
+                if !id.is_empty() {
+                    declared_default = Some(id);
+                }
+            }
+            continue;
+        }
+        if let Some((id, rest, mark)) = bullet_parts(&line) {
+            if id.eq_ignore_ascii_case("id") || !seen.insert(id.clone()) {
+                continue;
+            }
+            if starred.is_none() && (mark == '*' || rest.to_ascii_lowercase().contains("(default)"))
+            {
+                starred = Some(id.clone());
+            }
+            models.push(model(&id, &grok_line_name(&id, rest)));
+            continue;
+        }
+        if let Some((id, name)) = line.split_once(" - ") {
+            let id = clean_model_id(id.trim());
+            if id.is_empty()
+                || id.contains(' ')
+                || id.eq_ignore_ascii_case("default")
+                || id.eq_ignore_ascii_case("id")
+                || !seen.insert(id.clone())
+            {
+                continue;
+            }
+            if starred.is_none() && name.to_ascii_lowercase().contains("(default)") {
+                starred = Some(id.clone());
+            }
+            models.push(model(&id, &grok_line_name(&id, name)));
+        }
+    }
+    if models.is_empty() {
+        return models;
+    }
+    let default_id = starred.or(declared_default);
+    let Some(default_id) = default_id else {
+        return models;
+    };
+    if let Some(index) = models.iter().position(|model| model.id == default_id) {
+        let mut item = models.remove(index);
+        item.default = true;
+        models.insert(0, item);
+    } else {
+        let mut item = model(&default_id, &grok_display_name(&default_id));
+        item.default = true;
+        models.insert(0, item);
+    }
+    models
+}
+
+fn bullet_parts(line: &str) -> Option<(String, &str, char)> {
+    let rest = line.trim_start();
+    let mut chars = rest.chars();
+    let mark = chars.next()?;
+    if !matches!(mark, '*' | '+' | '-' | '•') {
+        return None;
+    }
+    let after = chars.as_str().trim_start();
+    let mut parts = after.splitn(2, char::is_whitespace);
+    let id = clean_model_id(parts.next()?.trim());
+    if id.is_empty() {
+        return None;
+    }
+    Some((id, parts.next().unwrap_or("").trim(), mark))
+}
+
+fn grok_line_name(id: &str, rest: &str) -> String {
+    let cleaned = rest
+        .replace("(default)", "")
+        .replace("(Default)", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() || cleaned == "-" {
+        grok_display_name(id)
+    } else {
+        cleaned
+    }
+}
+
+fn grok_display_name(id: &str) -> String {
+    let mut out = String::new();
+    let mut cap = true;
+    for ch in id.chars() {
+        if ch == '-' || ch == '_' {
+            out.push(' ');
+            cap = true;
+        } else if cap {
+            out.extend(ch.to_uppercase());
+            cap = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn clean_model_id(id: &str) -> String {
+    id.trim_matches(|ch: char| matches!(ch, '`' | '\'' | '"' | ',' | ';' | ':'))
+        .trim()
+        .to_owned()
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn grok_models_from_json(stdout: &str) -> Vec<Model> {
+    let Some(start) = stdout.find(['{', '[']) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(stdout[start..].trim()) else {
+        return Vec::new();
+    };
+    let list = json_model_entries(&value);
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in list {
+        let id = entry
+            .as_str()
+            .or_else(|| entry["modelId"].as_str())
+            .or_else(|| entry["id"].as_str())
+            .or_else(|| entry["value"].as_str())
+            .map(clean_model_id)
+            .unwrap_or_default();
+        if id.is_empty() || id.eq_ignore_ascii_case("id") || !seen.insert(id.clone()) {
+            continue;
+        }
+        let name = entry["name"]
+            .as_str()
+            .or_else(|| entry["label"].as_str())
+            .unwrap_or(&id);
+        models.push(model(&id, name));
+    }
+    models
+}
+
+fn json_model_entries(value: &Value) -> Vec<&Value> {
+    if let Some(list) = value.as_array() {
+        return list.iter().collect();
+    }
+    for key in ["models", "availableModels", "data"] {
+        if let Some(list) = value[key].as_array() {
+            return list.iter().collect();
+        }
+        if let Some(list) = value[key]["availableModels"].as_array() {
+            return list.iter().collect();
+        }
+    }
+    Vec::new()
+}
+
 fn model(id: &str, name: &str) -> Model {
     Model {
         id: id.into(),
@@ -439,6 +720,12 @@ fn acp_models(value: &Value) -> Vec<Model> {
     }
     if rows.is_empty() {
         leaves(&value["availableModels"], &mut rows);
+    }
+    if rows.is_empty() {
+        leaves(&value["_meta"]["modelState"]["availableModels"], &mut rows);
+    }
+    if rows.is_empty() {
+        leaves(&value["_meta"]["availableModels"], &mut rows);
     }
     let effort = configs.iter().find(|o| {
         o["id"] != "thinking"
@@ -948,6 +1235,45 @@ mod tests {
         );
         assert_eq!(rows.len(), 1);
         assert!(rows[0].default);
+        let meta = acp_models(
+            &json!({"_meta":{"modelState":{"availableModels":[{"modelId":"grok-4.7","name":"Grok 4.7"}]}}}),
+        );
+        assert_eq!(meta.len(), 1);
+        assert_eq!(meta[0].id, "grok-4.7");
+    }
+
+    #[test]
+    fn grok_models_from_text_reads_the_cursor_login_list() {
+        let text = "\
+You are logged in with cursor.com.\n\
+\n\
+Default model: grok-4.7\n\
+\n\
+Available models:\n\
+  - id\n\
+  - composer-2.5\n\
+  * grok-4.7 (default)\n\
+  - claude-opus-5-5\n\
+  - gpt-6.2-sol\n\
+  - gemini-4-neon\n\
+  - kimi-k3\n\
+  - deepseek-v41-flash-1017\n";
+        let rows = grok_models_from_text(text);
+        let ids: Vec<_> = rows.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "grok-4.7",
+                "composer-2.5",
+                "claude-opus-5-5",
+                "gpt-6.2-sol",
+                "gemini-4-neon",
+                "kimi-k3",
+                "deepseek-v41-flash-1017",
+            ]
+        );
+        assert!(rows[0].default);
+        assert!(rows.iter().all(|model| model.id != "id"));
     }
     #[test]
     fn pi_catalog_keeps_the_upstream_provider_in_model_ids() {

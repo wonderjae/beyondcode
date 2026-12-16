@@ -334,7 +334,7 @@ export function SkillsPage({
                             {skill.scope === "user"
                               ? "Personal"
                               : skill.scope === "builtin"
-                                ? "MonoCode"
+                                ? "Beyond"
                                 : "Project"}
                           </span>
                           <span className="w-20 shrink-0 truncate text-right font-sans text-[11px] text-content/40">
@@ -343,7 +343,7 @@ export function SkillsPage({
                           <button
                             type="button"
                             role="switch"
-                            aria-label={`Include ${skill.name} in MonoCode catalog`}
+                            aria-label={`Include ${skill.name} in Beyond catalog`}
                             aria-checked={!disabled}
                             onClick={() => onToggle(skill.path, disabled)}
                             className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${disabled ? "bg-content/20" : "bg-accent"}`}

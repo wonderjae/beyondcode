@@ -141,8 +141,9 @@ export function grokEffort(
 
 /**
  * Never pick `grok.com` — that starts a browser OAuth flow with no headless
- * completion path. Prefer an API key when the agent advertised it (it saw
- * XAI_API_KEY), otherwise the cached `grok login` token.
+ * completion path. A cursor.com login is the method Grok Build 2 reports when
+ * that is the default. Otherwise prefer an API key when the agent advertised
+ * it (it saw XAI_API_KEY), then the cached `grok login` token.
  */
 export function grokAuthMethodId(init: unknown): string | null {
   const rec = asRecord(init);
@@ -159,9 +160,11 @@ export function grokAuthMethodId(init: unknown): string | null {
     asRecord(rec?._meta) ?? {},
     "defaultAuthMethodId",
   );
+  if (defaultId === "cursor.com" && ids.has("cursor.com")) return "cursor.com";
   if (ids.has("xai.api_key")) return "xai.api_key";
   if (defaultId && ids.has(defaultId)) return defaultId;
   if (ids.has("cached_token")) return "cached_token";
+  if (ids.has("cursor.com")) return "cursor.com";
   const first = [...ids][0];
   return first ?? null;
 }
@@ -467,14 +470,120 @@ export function modelsFromSessionNew(result: unknown): AgentModel[] {
 }
 
 export function modelsFromGrokModelsOutput(stdout: string): AgentModel[] {
+  const text = modelsFromGrokText(stdout);
+  if (text.length > 0) return text;
+  return modelsFromGrokJson(stdout);
+}
+
+/** Column header Grok Build prints above the bullet list. */
+function isHeaderToken(id: string): boolean {
+  return id.toLowerCase() === "id";
+}
+
+function cleanModelId(id: string): string {
+  return id.replace(/[`"',:;]+$/g, "").trim();
+}
+
+function modelsFromGrokText(stdout: string): AgentModel[] {
   const models: AgentModel[] = [];
+  let declaredDefault: string | undefined;
+  let starred: string | undefined;
   for (const raw of stdout.split(/\r?\n/)) {
-    const line = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
-    const match = /^[*+\-]\s+(\S+)/.exec(line);
-    if (!match) continue;
-    const nativeId = match[1].trim();
-    if (!nativeId) continue;
-    models.push(modelFromNative(nativeId, displayName(nativeId)));
+    const line = raw
+      .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
+      .replace(/^\uFEFF/, "")
+      .trim();
+    if (!line) continue;
+    const header = /^default model:\s*(\S+)/i.exec(line);
+    if (header) {
+      const id = cleanModelId(header[1]);
+      if (id) declaredDefault = id;
+      continue;
+    }
+    const bullet = /^([*+\-•●])\s+(\S+)(?:\s+(.*))?$/.exec(line);
+    if (bullet) {
+      const id = cleanModelId(bullet[2]);
+      if (!id || isHeaderToken(id)) continue;
+      const rest = bullet[3] ?? "";
+      if ((bullet[1] === "*" || /\(default\)/i.test(rest)) && !starred) {
+        starred = id;
+      }
+      models.push(modelFromNative(id, nameFromModelLine(id, rest)));
+      continue;
+    }
+    const legacy = /^(\S+)\s+-\s+(.+)$/.exec(line);
+    if (!legacy) continue;
+    const id = cleanModelId(legacy[1]);
+    if (!id || isHeaderToken(id) || id.toLowerCase() === "default") continue;
+    if (/\(default\)/i.test(legacy[2]) && !starred) starred = id;
+    models.push(modelFromNative(id, nameFromModelLine(id, legacy[2])));
+  }
+  const unique = uniqueGrokModels(models);
+  const defaultId = starred || declaredDefault;
+  if (!defaultId || unique.length === 0) return unique;
+  const index = unique.findIndex((model) => model.nativeId === defaultId);
+  if (index < 0) {
+    return uniqueGrokModels([
+      { ...modelFromNative(defaultId, displayName(defaultId)), default: true },
+      ...unique,
+    ]);
+  }
+  const [item] = unique.splice(index, 1);
+  return [{ ...item, default: true }, ...unique];
+}
+
+function nameFromModelLine(id: string, rest: string): string {
+  const cleaned = rest.replace(/\s*\(default\)\s*/gi, " ").trim();
+  if (!cleaned || cleaned === "-") return displayName(id);
+  return cleaned;
+}
+
+function jsonModelEntries(parsed: unknown): unknown[] {
+  if (Array.isArray(parsed)) return parsed;
+  const rec = asRecord(parsed);
+  if (!rec) return [];
+  for (const key of ["models", "availableModels", "data"]) {
+    if (Array.isArray(rec[key])) return rec[key] as unknown[];
+    const nested = asRecord(rec[key]);
+    if (nested && Array.isArray(nested.availableModels)) {
+      return nested.availableModels;
+    }
+  }
+  return [];
+}
+
+function modelsFromGrokJson(stdout: string): AgentModel[] {
+  const start = stdout.search(/[\[{]/);
+  if (start < 0) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout.slice(start));
+  } catch {
+    return [];
+  }
+  const models: AgentModel[] = [];
+  for (const entry of jsonModelEntries(parsed)) {
+    if (typeof entry === "string") {
+      const id = cleanModelId(entry);
+      if (!id || isHeaderToken(id)) continue;
+      models.push(modelFromNative(id, displayName(id)));
+      continue;
+    }
+    const rec = asRecord(entry);
+    if (!rec) continue;
+    const id = cleanModelId(
+      stringField(rec, "modelId") ??
+        stringField(rec, "id") ??
+        stringField(rec, "value") ??
+        "",
+    );
+    if (!id || isHeaderToken(id)) continue;
+    models.push(
+      modelFromNative(
+        id,
+        stringField(rec, "name") ?? stringField(rec, "label") ?? displayName(id),
+      ),
+    );
   }
   return uniqueGrokModels(models);
 }

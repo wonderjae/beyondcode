@@ -421,7 +421,7 @@ impl SettingsView {
                                 )
                                 .child(self.toggle(
                                     "include-skill",
-                                    format!("Include {} in MonoCode catalog", skill.name),
+                                    format!("Include {} in Beyond catalog", skill.name),
                                     enabled,
                                     false,
                                     cx,

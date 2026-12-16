@@ -188,12 +188,21 @@ function modelsFromListModelsOutput(stdout: string): AgentModel[] {
   const rows: Array<{ id: string; name: string }> = [];
   for (const raw of stdout.split(/\r?\n/)) {
     const line = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
-    const match = /^(\S+)\s+-\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const id = match[1];
-    const name = match[2].replace(/\s*\(default\)\s*$/i, "").trim();
-    if (!id || !name) continue;
-    rows.push({ id, name });
+    const legacy = /^(\S+)\s+-\s+(.+)$/.exec(line);
+    if (legacy && !legacy[1].startsWith("-")) {
+      const id = legacy[1];
+      const name = legacy[2].replace(/\s*\(default\)\s*$/i, "").trim();
+      if (id && name && id.toLowerCase() !== "default" && id.toLowerCase() !== "id") {
+        rows.push({ id, name });
+      }
+      continue;
+    }
+    const bullet = /^[*+\-•]\s+(\S+)(?:\s+(.*))?$/.exec(line);
+    if (!bullet) continue;
+    const id = bullet[1].replace(/[`"',:;]+$/g, "");
+    if (!id || id.toLowerCase() === "id") continue;
+    const name = (bullet[2] ?? "").replace(/\s*\(default\)\s*/gi, " ").trim();
+    rows.push({ id, name: name || id });
   }
   return groupCliModels(rows);
 }

@@ -35,6 +35,8 @@ export type AgentModel = {
   settings?: ModelSetting[];
   /** Context window, when the harness catalog reports one. */
   contextWindow?: number;
+  /** The CLI named this row as its default. */
+  default?: boolean;
 };
 
 export const MODELS: AgentModel[] = [
@@ -1009,6 +1011,8 @@ function pickDefaultId(harness: HarnessId, models: AgentModel[]): string {
   }
   if (harness === "grok") {
     return (
+      models.find((model) => model.default)?.id ??
+      models.find((model) => model.nativeId === "grok-4.7")?.id ??
       models.find((model) => model.nativeId === "grok-4.6")?.id ??
       models.find((model) => model.id === DEFAULT_MODEL_ID.grok)?.id ??
       models[0]?.id ??
